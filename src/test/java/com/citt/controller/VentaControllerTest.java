@@ -19,6 +19,7 @@ import static org.hamcrest.Matchers.endsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -209,5 +210,56 @@ class VentaControllerTest {
         resultado.andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message", containsString("99")));
         verify(ventaService, times(1)).deleteVenta(99L);
+    }
+
+    @Test
+    @DisplayName("POST con la direccion vacia debe responder 400")
+    void crearVentaConDireccionVaciaDebeDevolverBadRequest() throws Exception {
+        // Arrange
+        String cuerpoSinDireccion = "{\"direccionCompra\":\"\",\"valorCompra\":1000,"
+                + "\"fechaCompra\":\"2025-04-14\",\"despachoGenerado\":false}";
+
+        // Act
+        var resultado = mockMvc.perform(post("/api/v1/ventas")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoSinDireccion));
+
+        // Assert
+        resultado.andExpect(status().isBadRequest());
+        verify(ventaService, never()).saveVenta(any(Venta.class));
+    }
+
+    @Test
+    @DisplayName("POST sin fecha de compra debe responder 400")
+    void crearVentaSinFechaDebeDevolverBadRequest() throws Exception {
+        // Arrange
+        String cuerpoSinFecha = "{\"direccionCompra\":\"Calle Falsa 123\",\"valorCompra\":1000,"
+                + "\"despachoGenerado\":false}";
+
+        // Act
+        var resultado = mockMvc.perform(post("/api/v1/ventas")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoSinFecha));
+
+        // Assert
+        resultado.andExpect(status().isBadRequest());
+        verify(ventaService, never()).saveVenta(any(Venta.class));
+    }
+
+    @Test
+    @DisplayName("POST sin el indicador de despacho debe responder 400")
+    void crearVentaSinDespachoGeneradoDebeDevolverBadRequest() throws Exception {
+        // Arrange
+        String cuerpoSinDespacho = "{\"direccionCompra\":\"Calle Falsa 123\",\"valorCompra\":1000,"
+                + "\"fechaCompra\":\"2025-04-14\",\"despachoGenerado\":null}";
+
+        // Act
+        var resultado = mockMvc.perform(post("/api/v1/ventas")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(cuerpoSinDespacho));
+
+        // Assert
+        resultado.andExpect(status().isBadRequest());
+        verify(ventaService, never()).saveVenta(any(Venta.class));
     }
 }
