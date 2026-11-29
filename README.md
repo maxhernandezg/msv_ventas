@@ -279,6 +279,63 @@ igual en cualquier entorno.
 | Tiempo de despliegue | Resumen del job `despliegue-simulado` (`$GITHUB_STEP_SUMMARY`) | Segundos entre `docker compose up -d --build` y el primer `curl` correcto a los dos endpoints. Si la marca de inicio no esta disponible, el paso lo informa en el resumen en lugar de publicar un valor |
 | Cobertura de pruebas | JaCoCo en la fase `verify`, consumida por SonarCloud | Porcentaje de codigo ejercitado por las pruebas. Es una de las condiciones del quality gate, no un dato aparte |
 
+### Logs
+
+Las metricas dicen que algo va mal; los logs dicen por que. El servicio emite
+sus registros en formato ECS usando el soporte de logging estructurado que trae
+Spring Boot, sin dependencias adicionales:
+
+```properties
+logging.structured.format.console=ecs
+logging.structured.format.file=ecs
+logging.file.name=/var/log/app/venta.json
+logging.structured.ecs.service.name=${spring.application.name}
+logging.structured.ecs.service.environment=${ENTORNO:local}
+```
+
+Cada linea es un objeto JSON con marca de tiempo, nivel, nombre del servicio,
+entorno, hilo y mensaje, en lugar de texto plano que habria que analizar con
+expresiones regulares:
+
+```json
+{"@timestamp":"2026-11-29T21:39:54.403Z","log":{"level":"INFO",
+ "logger":"com.citt.persistence.services.VentaServiceImpl"},
+ "service":{"name":"venta","environment":"local"},
+ "message":"Venta creada id=150 valor=2500"}
+```
+
+Las operaciones que cambian el estado se registran en `INFO` (alta,
+actualizacion y baja, con el identificador afectado) y los intentos sobre
+registros inexistentes en `WARN`. No se registran cuerpos de peticion completos
+ni datos personales: solo el identificador y los campos necesarios para seguir
+la operacion.
+
+El Dockerfile crea `/var/log/app` y lo asigna al usuario `1001`. Sin eso el
+contenedor, que no corre como root, falla al abrir el fichero:
+
+```
+ERROR in ch.qos.logback.core.rolling.RollingFileAppender[FILE]
+  openFile(/var/log/app/venta.json,true) call failed.
+  java.io.FileNotFoundException: /var/log/app/venta.json (Permission denied)
+```
+
+**Centralizacion.** Los dos microservicios escriben a un volumen compartido que
+Promtail lee. Promtail interpreta el JSON, promueve `nivel` y `servicio` a
+etiquetas y envia las lineas a Loki, que Grafana consulta como un origen de
+datos mas. El resultado es que los logs se consultan junto a las metricas, en
+el mismo tablero y sobre el mismo rango de tiempo, sin entrar a cada contenedor
+con `docker compose logs`.
+
+| Consulta | Para que sirve |
+|----------|----------------|
+| `{job="microservicios"}` | Flujo completo de ambos servicios |
+| `{servicio="venta", nivel="WARN"}` | Solo las advertencias de un servicio |
+| `sum by (servicio, nivel) (count_over_time({job="microservicios", nivel=~"WARN\|ERROR"}[1m]))` | Advertencias y errores por minuto, que es el panel del tablero |
+
+La retencion es de 72 horas (`retention_period` en
+`observabilidad/loki/loki.yml`): suficiente para investigar un incidente
+reciente sin que el volumen crezca sin control en un entorno de desarrollo.
+
 ### Observabilidad en la nube
 
 En AWS el monitoreo se apoya en CloudWatch sobre el cluster EKS
