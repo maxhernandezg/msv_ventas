@@ -3,7 +3,10 @@
 Microservicio **venta** (Spring Boot 3 / Java 17) del sistema de gestion de
 Innovatech. Expone una API REST para registrar y consultar las compras que
 luego originan un despacho, y se despliega en un cluster **Kubernetes (AWS EKS)**
-mediante un pipeline **CI/CD** en GitHub Actions.
+mediante un pipeline **CI/CD** en GitHub Actions. El servicio esta instrumentado
+con Micrometer y se monitorea con Prometheus, Grafana y cAdvisor en local y con
+CloudWatch Container Insights en el cluster (ver
+[Observabilidad](#observabilidad)).
 
 ---
 
@@ -18,8 +21,14 @@ Ambos integrantes figuran como *code owners* del repositorio
 (`.github/CODEOWNERS`), por lo que GitHub solicita automaticamente su
 revision en cada Pull Request.
 
-Asignatura **DOY0101 — Ingenieria DevOps** · Evaluacion Parcial N°2 ·
+Asignatura **DOY0101 — Ingenieria DevOps** · Evaluaciones Parciales N°2 y N°3 ·
 Repositorio: `maxhernandezg/msv_ventas`
+
+La Evaluacion Parcial N°2 cubre la estrategia de ramificacion y el pipeline
+CI/CD. La Evaluacion Parcial N°3 agrega la observabilidad del sistema
+(instrumentacion, metricas y tableros) y los controles de cumplimiento del
+pipeline, documentados en [Observabilidad](#observabilidad) y
+[Cumplimiento y calidad](#cumplimiento-y-calidad).
 
 ---
 
@@ -104,7 +113,7 @@ El repositorio tiene dos workflows con responsabilidades separadas:
 
 | Workflow | Archivo | Se dispara con | Que hace | Etapa |
 |----------|---------|----------------|----------|-------|
-| **CI - venta** | `.github/workflows/ci.yml` | push a `main` y a `develop`, pull request a `main` y a `develop` | Compila con JDK 17, ejecuta las pruebas, analiza el codigo en SonarCloud con quality gate bloqueante, construye la imagen Docker y levanta el stack completo en un entorno simulado | Integracion continua |
+| **CI - venta** | `.github/workflows/ci.yml` | push a `main` y a `develop`, pull request a `main` y a `develop` | Compila con JDK 17, ejecuta las pruebas, corre la auditoria de cumplimiento (`scripts/auditoria.sh`), escanea dependencias con Snyk, analiza el codigo en SonarCloud con quality gate bloqueante, construye la imagen Docker y levanta el stack completo en un entorno simulado | Integracion continua |
 | **CD - venta** | `.github/workflows/deploy-eks.yml` | push a `main` (merge de un PR) | Construye la imagen, la publica en Amazon ECR etiquetada con el SHA del commit y actualiza el Deployment en el cluster EKS | Entrega continua |
 
 ### Etapas del pipeline de integracion continua
@@ -115,11 +124,12 @@ cada etapa solo arranca si la anterior termino en verde:
 | Job | Que ejecuta | Depende de |
 |-----|-------------|------------|
 | `build-test` | Compila con JDK 17 y corre las pruebas automatizadas (JUnit 5 + Mockito) con `./mvnw -B verify`. JaCoCo instrumenta la ejecucion y genera el reporte de cobertura, y el detalle de Surefire se publica como artefacto del workflow | — |
-| `analisis-seguridad` | Analisis estatico de codigo y seguridad en SonarCloud (`sonar:sonar` con `-Dsonar.qualitygate.wait=true`). El job espera el veredicto del quality gate y falla el pipeline si no se cumple: bugs, vulnerabilidades, code smells o cobertura bajo el umbral | `build-test` |
+| `analisis-seguridad` | Tres controles en cadena dentro del mismo job: la auditoria de cumplimiento (`scripts/auditoria.sh`), el escaneo de dependencias con Snyk (`--severity-threshold=high`) y el analisis estatico en SonarCloud (`sonar:sonar` con `-Dsonar.qualitygate.wait=true`). El job espera el veredicto del quality gate y falla el pipeline si no se cumple: bugs, vulnerabilidades, code smells o cobertura bajo el umbral | `build-test` |
 | `docker-build` | Construye la imagen con el `Dockerfile` multi-stage y la etiqueta con el SHA del commit. Solo valida que la imagen se arme; la publicacion ocurre en el CD | `build-test`, `analisis-seguridad` |
-| `despliegue-simulado` | Clona el repositorio hermano `msv-despacho`, levanta el stack completo con `docker compose up -d --build` (PostgreSQL + venta + despacho) y comprueba con `curl` que los dos endpoints respondan. Al terminar baja el stack con `docker compose down -v` | `docker-build` |
+| `despliegue-simulado` | Clona el repositorio hermano `msv-despacho`, levanta el stack completo con `docker compose up -d --build` (PostgreSQL, venta, despacho, Prometheus, Grafana y cAdvisor) y comprueba con `curl` que los dos endpoints respondan. Publica el tiempo de despliegue en el resumen del job y al terminar baja el stack con `docker compose down -v` | `docker-build` |
 
-El escaneo de dependencias lo cubre Dependabot (`.github/dependabot.yml`), que
+El escaneo de dependencias lo cubren Snyk dentro del pipeline y Dependabot
+(`.github/dependabot.yml`), que
 revisa semanalmente las dependencias Maven y las acciones de GitHub Actions y
 abre un Pull Request por cada actualizacion disponible. Cada uno de esos PR pasa
 por el mismo pipeline antes de poder integrarse. Las actualizaciones de version
@@ -127,9 +137,10 @@ mayor estan excluidas (`ignore` con `version-update:semver-major`) porque
 implican migraciones que rompen la compilacion y se evaluan por separado.
 
 **La cadena de dependencias es la barrera.** Como `docker-build` declara
-`needs: [build-test, analisis-seguridad]`, si una prueba falla o si SonarCloud
-no supera el quality gate, el job que construye la imagen no se ejecuta, y el de
-despliegue simulado tampoco porque depende de el. Y como el CD solo se dispara
+`needs: [build-test, analisis-seguridad]`, si una prueba falla, si la auditoria
+detecta un incumplimiento, si Snyk encuentra una vulnerabilidad alta o critica o
+si SonarCloud no supera el quality gate, el job que construye la imagen no se
+ejecuta, y el de despliegue simulado tampoco porque depende de el. Y como el CD solo se dispara
 con un push a `main`, al que unicamente se llega por Pull Request con el CI en
 verde, un cambio que no pase el analisis de codigo y seguridad nunca llega a
 producir una imagen publicable ni a tocar el cluster.
@@ -176,6 +187,152 @@ ambiente desplegado sin intervencion manual.
 
 ---
 
+## Observabilidad
+
+El microservicio esta instrumentado con **Micrometer** sobre **Spring Boot
+Actuator**: `spring-boot-starter-actuator` publica los endpoints de gestion y
+`micrometer-registry-prometheus` expone el registro de metricas en el formato de
+texto que Prometheus consume. La configuracion esta en
+`src/main/resources/application.properties`:
+
+| Propiedad | Efecto |
+|-----------|--------|
+| `management.endpoints.web.exposure.include=health,info,prometheus,metrics` | Expone solo esos cuatro endpoints bajo `/actuator`; el resto queda cerrado |
+| `management.endpoint.health.probes.enabled=true` | Habilita los grupos `liveness` y `readiness`, que son las rutas que consultan las sondas del Deployment |
+| `management.metrics.tags.application=${spring.application.name}` | Etiqueta cada metrica con `application="venta"`, que es la etiqueta por la que agrupa el tablero |
+| `management.metrics.distribution.percentiles-histogram.http.server.requests=true` | Publica los buckets de `http_server_requests_seconds` que hacen falta para calcular percentiles de latencia |
+
+Rutas resultantes: `GET /actuator/prometheus` para las metricas y
+`GET /actuator/health`, `GET /actuator/health/readiness` y
+`GET /actuator/health/liveness` para el estado.
+
+### Stack local de monitoreo
+
+El sistema y su monitoreo se levantan con un solo comando desde
+`docker-compose.yml`:
+
+```bash
+cp .env.example .env      # incluye GRAFANA_USER y GRAFANA_PASSWORD
+docker compose up -d --build
+```
+
+| Componente | Imagen | URL local | Rol |
+|------------|--------|-----------|-----|
+| venta | build del repositorio | <http://localhost:8080> | Microservicio instrumentado; expone `/actuator/prometheus` |
+| despacho | build de `../msv-despacho` | <http://localhost:8081> | Microservicio hermano, instrumentado igual |
+| Prometheus | `prom/prometheus:v3.1.0` | <http://localhost:9090> | Scrapea cada 15 s (`scrape_interval: 15s` en `observabilidad/prometheus.yml`) los jobs `venta`, `despacho`, `cadvisor` y a si mismo |
+| Grafana | `grafana/grafana:11.4.0` | <http://localhost:3000> | Tableros; usuario y clave salen de `.env` |
+| cAdvisor | `gcr.io/cadvisor/cadvisor:v0.49.1` | <http://localhost:8082> | Metricas de CPU y memoria por contenedor |
+| PostgreSQL | `postgres:16` | — | Base de datos del stack |
+
+Grafana no se configura a mano: `observabilidad/grafana/provisioning` se monta
+como directorio de aprovisionamiento, asi que al arrancar ya trae el *datasource*
+Prometheus (`datasources/prometheus.yml`, apuntando a `http://prometheus:9090`) y
+el tablero **Microservicios Innovatech**
+(`dashboards/microservicios.json`, UID `microservicios-innovatech`). El
+aprovisionamiento declara `allowUiUpdates: false`, por lo que el tablero que se
+ve es siempre el versionado en el repositorio.
+
+### Metricas clave
+
+| Metrica | Origen | Para que sirve |
+|---------|--------|----------------|
+| Disponibilidad | `up{job=~"venta\|despacho"}` | Indica si Prometheus logro scrapear cada servicio. Es la primera senal de una caida: si vale 0 el servicio no responde, sin importar lo que digan las demas metricas |
+| Peticiones por segundo | `sum by (application) (rate(http_server_requests_seconds_count[1m]))` | Carga real que recibe cada microservicio. Da la base para dimensionar replicas y para comparar el comportamiento antes y despues de un cambio |
+| Errores 5xx por segundo | `sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[1m]))` | Separa las fallas del servidor de los errores de cliente (4xx). Es la metrica que justifica un rollback |
+| Latencia p95 | `histogram_quantile(0.95, sum by (le, application) (rate(http_server_requests_seconds_bucket[5m])))` | Tiempo de respuesta que experimenta el 95% de las peticiones. Expone la degradacion que el promedio esconde |
+| CPU por contenedor | `sum by (name) (rate(container_cpu_usage_seconds_total{name=~"venta\|despacho\|postgres"}[1m]))` (cAdvisor) | Consumo de CPU medido afuera de la JVM. Permite contrastar el uso real con `requests` y `limits` del Deployment |
+| Memoria por contenedor | `container_memory_usage_bytes{name=~"venta\|despacho\|postgres"}` (cAdvisor) | Memoria total del contenedor, incluida la que la JVM usa fuera del heap. Es la que se compara contra `limits.memory` para anticipar un OOMKilled |
+| Memoria JVM usada | `sum by (application) (jvm_memory_used_bytes{area="heap"})` | Heap ocupado por la aplicacion. Junto con la metrica anterior distingue una fuga en el heap de un consumo que crece fuera de el |
+| Tiempo de despliegue | Resumen del job `despliegue-simulado` (`$GITHUB_STEP_SUMMARY`) | Segundos entre `docker compose up -d --build` y el primer `curl` correcto a los dos endpoints. Si la marca de inicio no esta disponible, el paso lo informa en el resumen en lugar de publicar un valor |
+| Cobertura de pruebas | JaCoCo en la fase `verify`, consumida por SonarCloud | Porcentaje de codigo ejercitado por las pruebas. Es una de las condiciones del quality gate, no un dato aparte |
+
+### Observabilidad en la nube
+
+En AWS el monitoreo lo entrega CloudWatch sobre el cluster EKS
+**`innovatech-eks`** (region **us-east-1**):
+
+- **CloudWatch Container Insights en modo OTel.** El complemento de observabilidad
+  del cluster recolecta metricas de nodos, pods y contenedores mediante el
+  OpenTelemetry Collector y las envia a CloudWatch, donde quedan disponibles por
+  namespace, Deployment y pod sin instalar un Prometheus propio en el cluster.
+- **Registros del plano de control en CloudWatch Logs.** Estan habilitados los
+  cinco tipos que ofrece EKS — `api`, `audit`, `authenticator`,
+  `controllerManager` y `scheduler` — de modo que las decisiones del plano de
+  control (quien autentico, que programo el scheduler, que rechazo el API server)
+  quedan registradas fuera del cluster.
+- **Limitacion encontrada.** El entorno de **AWS Academy Learner Lab** no
+  autoriza Network Flow Monitor: la llamada `networkflowmonitor:ListMonitors`
+  es denegada por la politica del laboratorio, por lo que no fue posible
+  habilitar el mapa de servicios ni las metricas de flujo de red entre pods. El
+  analisis de trafico entre microservicios queda cubierto solo por las metricas
+  de peticiones y latencia que expone cada servicio.
+
+### Decisiones tecnicas a partir de las metricas
+
+Las metricas del tablero se usan para ajustar parametros concretos de este
+sistema, no como informacion de contexto. `container_memory_usage_bytes` del
+contenedor `venta` es lo que permite dimensionar el Deployment: `k8s/venta.yaml`
+declara hoy `requests.memory: 512Mi` y `limits.memory: 1Gi`, y si la serie se
+estabiliza muy por debajo del request el pod esta reservando memoria que nadie
+usa y el valor baja, mientras que si se acerca al limite lo que corresponde es
+subirlo antes de que kubelet mate el pod por OOM; la comparacion con
+`jvm_memory_used_bytes{area="heap"}` dice si ese crecimiento viene del heap de la
+aplicacion o del consumo fuera de el, que es lo que distingue una fuga de un
+limite mal calculado. La **latencia p95** es el insumo de la decision sobre el
+HPA: el autoscaler escala por CPU al 50% sobre un request de `250m` (es decir,
+alrededor de `125m`), asi que si el p95 sube mientras la CPU se mantiene bajo ese
+umbral el HPA no va a reaccionar y el ajuste que corresponde es bajar el
+`averageUtilization` o subir `maxReplicas`, que hoy esta en 3; y si el p95 sube
+junto con la CPU, el HPA ya esta escalando y lo que hace falta es ampliar el
+techo de replicas. La **tasa de 5xx** es la que habilita un rollback inmediato:
+como el CD publica cada imagen etiquetada con el SHA del commit, basta apuntar el
+Deployment al SHA anterior con `kubectl set image` para volver a la version sana,
+y la decision de hacerlo se toma sobre esa serie y no sobre reportes de usuarios.
+La **disponibilidad** (`up`) junto con el resultado de la sonda de readiness
+indica si el problema es del servicio o del margen de arranque: la sonda espera
+`initialDelaySeconds: 40`, y si el arranque de la aplicacion se acerca a ese
+margen hay que subirlo o el rolling update va a reiniciar pods sanos. Por ultimo,
+el **tiempo de despliegue** que publica el resumen del job permite detectar que el
+pipeline se esta degradando en el tiempo, y la **cobertura** de JaCoCo es la que
+decide si un cambio puede integrarse, porque el quality gate la evalua como
+condicion bloqueante.
+
+---
+
+## Cumplimiento y calidad
+
+El job `analisis-seguridad` ejecuta tres puertas en este orden. Los pasos de un
+job de GitHub Actions corren en secuencia y el primero que devuelve un codigo
+distinto de cero aborta el job, asi que cada puerta detiene el pipeline:
+
+| Orden | Puerta | Que verifica | Si falla |
+|-------|--------|--------------|----------|
+| 1 | `bash scripts/auditoria.sh` | Auditoria propia del repositorio: que el `Dockerfile` declare un usuario no root, que no haya credenciales en claro en archivos versionados, que `ci.yml` conserve el quality gate bloqueante y el umbral de severidad de Snyk, que exista `.github/dependabot.yml` y que `pom.xml` declare JaCoCo | El script imprime cada verificacion como `OK` o `FALLA` con el detalle de las lineas detectadas, informa el total de verificaciones y fallas, y termina con codigo 1. Los pasos siguientes del job no se ejecutan |
+| 2 | Snyk — `snyk/actions/maven@v1.0.0` con `--severity-threshold=high` | Vulnerabilidades conocidas en las dependencias Maven del proyecto | La accion falla ante la primera vulnerabilidad de severidad alta o critica. Las de severidad media y baja quedan reportadas sin cortar el pipeline |
+| 3 | SonarCloud — `./mvnw -B verify sonar:sonar -Dsonar.qualitygate.wait=true` | Analisis estatico del codigo y las condiciones del quality gate (bugs, vulnerabilidades, code smells y cobertura, que llega desde el reporte de JaCoCo) | `-Dsonar.qualitygate.wait=true` deja el paso esperando el veredicto de SonarCloud y lo marca en rojo si el gate no se cumple |
+
+El escaneo de dependencias se fija a un tag de release (`@v1.0.0`) en lugar de a
+una rama movil, de modo que una actualizacion de la accion no cambia el
+comportamiento del pipeline sin que el equipo la integre.
+
+**Consecuencia sobre el despliegue.** `docker-build` declara
+`needs: [build-test, analisis-seguridad]` y `despliegue-simulado` declara
+`needs: docker-build`. Si cualquiera de las tres puertas falla, el job de
+construccion de la imagen no arranca y el de despliegue tampoco: no se produce
+imagen ni se despliega nada. Y como el CD (`deploy-eks.yml`) solo se dispara con
+un push a `main`, al que unicamente se llega por Pull Request con el CI en verde,
+un cambio que no pase estas puertas no alcanza ECR ni el cluster.
+
+**Actualizacion de dependencias.** Dependabot revisa semanalmente las
+dependencias Maven y las acciones de GitHub Actions, y abre un Pull Request por
+cada actualizacion disponible, que pasa por el mismo pipeline antes de poder
+integrarse. Las actualizaciones de version mayor estan excluidas (`ignore` con
+`version-update:semver-major`) porque implican migraciones y se evaluan por
+separado.
+
+---
+
 ## Declaracion de uso de Inteligencia Artificial
 
 Conforme a las indicaciones de la evaluacion y a la politica institucional
@@ -184,7 +341,9 @@ Conforme a las indicaciones de la evaluacion y a la politica institucional
 - **Herramienta utilizada:** Claude (Anthropic), asistente de codigo.
 - **Uso dado:** apoyo en la redaccion y formato de la documentacion tecnica
   (este README y `CONTRIBUTING.md`), configuracion de los archivos YAML de
-  GitHub Actions y revision de la estructura del repositorio.
+  GitHub Actions y de Kubernetes, configuracion del stack de observabilidad
+  (Prometheus, Grafana y cAdvisor), el script de auditoria `scripts/auditoria.sh`
+  y revision de la estructura del repositorio.
 - **Validacion:** el equipo reviso, ejecuto y verifico todo el contenido
   generado: los workflows fueron ejecutados en GitHub Actions y las pruebas
   corridas localmente antes de integrarse.
@@ -231,7 +390,11 @@ Entidad `Venta`: `idVenta`, `direccionCompra` (obligatoria), `valorCompra`,
 | Persistencia | Spring Data JPA — PostgreSQL 16 en produccion, H2 en pruebas |
 | Documentacion de API | springdoc-openapi (Swagger UI) |
 | Pruebas | JUnit 5 + Mockito, cobertura con JaCoCo |
+| Instrumentacion | Spring Boot Actuator + Micrometer (registro Prometheus) |
+| Monitoreo local | Prometheus, Grafana y cAdvisor (Docker Compose) |
+| Monitoreo en la nube | CloudWatch Container Insights (modo OTel) y CloudWatch Logs |
 | Analisis de codigo | SonarCloud (quality gate bloqueante) |
+| Seguridad de dependencias | Snyk (umbral de severidad alta) y Dependabot |
 | Contenedores | Docker (multi-stage, usuario no root) |
 | Orquestacion local | Docker Compose |
 | Orquestacion | Kubernetes — AWS EKS |
@@ -257,10 +420,17 @@ msv_ventas/
 ├── k8s/
 │   ├── postgres.yaml       # Namespace + PVC + Deployment + Service de la base
 │   └── venta.yaml          # Deployment + Service + HPA
+├── observabilidad/
+│   ├── prometheus.yml      # Scrape cada 15s de venta, despacho y cAdvisor
+│   └── grafana/provisioning/
+│       ├── datasources/    # Datasource Prometheus
+│       └── dashboards/     # Tablero "Microservicios Innovatech"
+├── scripts/
+│   └── auditoria.sh        # Auditoria de cumplimiento ejecutada por el CI
 ├── src/
 │   ├── main/java/com/citt/ # controller, persistence (entity, repository,
 │   │                       # services), exceptions y config
-│   ├── main/resources/     # application.properties (PostgreSQL)
+│   ├── main/resources/     # application.properties (PostgreSQL + Actuator)
 │   └── test/               # Pruebas automatizadas y configuracion H2
 ├── .dockerignore           # Lo que no entra al contexto de build de la imagen
 ├── .env.example            # Plantilla de variables de entorno (.env no se versiona)
@@ -278,8 +448,10 @@ msv_ventas/
 
 ### Stack completo con Docker Compose
 
-`docker-compose.yml` levanta los tres contenedores del sistema: PostgreSQL 16,
-el microservicio `venta` (8080) y el microservicio `despacho` (8081). El
+`docker-compose.yml` levanta los tres contenedores del sistema — PostgreSQL 16,
+el microservicio `venta` (8080) y el microservicio `despacho` (8081) — y los tres
+del monitoreo: Prometheus (9090), Grafana (3000) y cAdvisor (8082), descritos en
+[Observabilidad](#observabilidad). El
 contexto de build de `despacho` es `../msv-despacho`, por lo que los dos
 repositorios tienen que estar clonados como carpetas hermanas:
 
@@ -298,16 +470,21 @@ la maquina de cada integrante. De ahi salen `DB_NAME`, `DB_USERNAME` y
 `DB_PASSWORD` con que se inicializa PostgreSQL, y `DB_ENDPOINT` y `DB_PORT` con
 que los microservicios la encuentran por el DNS de la red `interna`. Los dos
 servicios esperan el `healthcheck` (`pg_isready`) de la base antes de arrancar y
-los datos persisten en el volumen nombrado `postgres_data`.
+los datos persisten en el volumen nombrado `postgres_data`. `GRAFANA_USER` y
+`GRAFANA_PASSWORD` fijan el usuario administrador de Grafana, cuyos datos
+persisten en el volumen `grafana_data`.
 
 ```bash
-docker compose ps             # estado de los tres servicios
+docker compose ps             # estado de los seis servicios
 docker compose logs -f venta
 docker compose down           # agregar -v para borrar tambien el volumen de datos
 ```
 
 Endpoints: `GET http://localhost:8080/api/v1/ventas` y
-`GET http://localhost:8081/api/v1/despachos`.
+`GET http://localhost:8081/api/v1/despachos`. Prometheus queda en
+<http://localhost:9090>, Grafana en <http://localhost:3000> con el tablero
+**Microservicios Innovatech** ya aprovisionado y cAdvisor en
+<http://localhost:8082>.
 
 ### Solo el microservicio venta
 
@@ -371,3 +548,11 @@ repositorio.
 El microservicio queda expuesto como `venta-service:8080` (ClusterIP) y es
 consumido por el frontend a traves del DNS interno del cluster. El HPA lo escala
 entre 2 y 3 replicas segun el uso de CPU.
+
+Las sondas del Deployment consultan los grupos de salud de Actuator por HTTP:
+`readinessProbe` en `/actuator/health/readiness` (el pod recibe trafico del
+Service solo cuando la aplicacion responde) y `livenessProbe` en
+`/actuator/health/liveness` (kubelet reinicia el contenedor si el contexto deja
+de responder). Las dos rutas existen porque
+`management.endpoint.health.probes.enabled=true` esta declarado en
+`application.properties`.

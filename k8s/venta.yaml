@@ -39,7 +39,7 @@ spec:
       containers:
         - name: venta
           # El pipeline reemplaza el tag :latest por el SHA del commit en cada deploy.
-          image: 456597982359.dkr.ecr.us-east-1.amazonaws.com/venta:latest
+          image: 159719490741.dkr.ecr.us-east-1.amazonaws.com/venta:latest
           ports:
             - containerPort: 8080
           env:
@@ -63,14 +63,18 @@ spec:
             limits:
               cpu: "1000m"
               memory: "1Gi"
-          # Sondas TCP: el pod se marca "listo" cuando el puerto 8080 responde.
+          # Sondas HTTP contra los grupos de salud de Spring Boot Actuator:
+          # readiness responde 200 cuando la aplicacion acepta trafico y
+          # liveness cuando el contexto sigue vivo.
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/readiness
               port: 8080
             initialDelaySeconds: 40
             periodSeconds: 10
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /actuator/health/liveness
               port: 8080
             initialDelaySeconds: 90
             periodSeconds: 20

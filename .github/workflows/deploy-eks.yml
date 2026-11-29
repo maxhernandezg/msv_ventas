@@ -14,7 +14,7 @@ on:
 
 env:
   AWS_REGION: us-east-1
-  ECR_REGISTRY: 456597982359.dkr.ecr.us-east-1.amazonaws.com
+  ECR_REGISTRY: 159719490741.dkr.ecr.us-east-1.amazonaws.com
   ECR_REPOSITORY: venta
   EKS_CLUSTER: innovatech-eks
   K8S_NAMESPACE: innovatech
@@ -50,6 +50,7 @@ jobs:
       - name: Build y Push de la imagen
         env:
           IMAGE_TAG: ${{ github.sha }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
         run: |
           docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
                        -t $ECR_REGISTRY/$ECR_REPOSITORY:latest .
@@ -63,6 +64,12 @@ jobs:
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
+          # La base y el namespace innovatech viven en su propio manifiesto
+          kubectl apply -f k8s/postgres.yaml
+          # La clave no se versiona: se crea en el cluster desde el secreto del repositorio
+          kubectl create secret generic db-credentials \
+            --from-literal=password="$DB_PASSWORD" \
+            -n $K8S_NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
           # Aplica el manifiesto (crea o actualiza Deployment, Service, HPA)
           kubectl apply -f k8s/venta.yaml
           # Fija la imagen exacta de este commit y fuerza el rolling update
