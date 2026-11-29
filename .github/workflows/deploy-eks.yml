@@ -64,6 +64,10 @@ jobs:
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
+          if [ -z "$DB_PASSWORD" ]; then
+            echo "El secreto DB_PASSWORD esta vacio: PostgreSQL no puede inicializarse" >&2
+            exit 1
+          fi
           # La base y el namespace innovatech viven en su propio manifiesto
           kubectl apply -f k8s/postgres.yaml
           # La clave no se versiona: se crea en el cluster desde el secreto del repositorio
