@@ -267,6 +267,36 @@ igual en cualquier entorno.
 
 ### Metricas clave
 
+Las metricas no se eligieron por estar disponibles, sino aplicando dos metodos
+complementarios que cubren las dos caras del sistema:
+
+- **RED**, para los servicios, mira el trabajo que atienden desde fuera: *Rate*
+  (peticiones por segundo), *Errors* (errores 5xx por segundo) y *Duration*
+  (latencia p95). Son las tres primeras filas de la tabla y responden a la
+  pregunta de si el usuario esta siendo bien atendido.
+- **USE**, para los recursos, mira el agotamiento desde dentro: *Utilization*
+  (CPU por contenedor), *Saturation* (memoria del contenedor y heap de la JVM)
+  y *Errors*. Responden a por que el servicio se degrada antes de caerse.
+
+A eso se suma la disponibilidad (`up`), que es la senal de corte: si vale 0 las
+demas metricas no significan nada porque no hay nadie respondiendo. Las cuatro
+senales doradas quedan cubiertas por la combinacion de ambos metodos: latencia,
+trafico, errores y saturacion.
+
+**Objetivos de servicio.** Sobre esas metricas el equipo fija sus SLI y el SLO
+asociado, que es el que decide si un despliegue se revierte:
+
+| SLI | SLO propuesto | Consecuencia si se incumple |
+|-----|---------------|------------------------------|
+| Disponibilidad (`up`) | 99% mensual | Revisar sondas y recursos del Deployment |
+| Proporcion de peticiones sin error 5xx | 99,5% semanal | Revertir el ultimo despliegue |
+| Latencia p95 | Por debajo de 500 ms | Revisar consultas y tamano del pool de conexiones |
+
+El MTTR, el tiempo medio que toma restablecer el servicio, es la metrica que
+justifica el gasto en observabilidad: el tablero y los logs centralizados
+existen para acortar la parte del incidente que se va en entender que pasa, que
+suele ser la mas larga.
+
 | Metrica | Origen | Para que sirve |
 |---------|--------|----------------|
 | Disponibilidad | `up{job=~"venta\|despacho"}` | Indica si Prometheus logro scrapear cada servicio. Es la primera senal de una caida: si vale 0 el servicio no responde, sin importar lo que digan las demas metricas |
