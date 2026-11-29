@@ -74,6 +74,8 @@ jobs:
           kubectl create secret generic db-credentials \
             --from-literal=password="$DB_PASSWORD" \
             -n $K8S_NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
+          kubectl patch deployment postgres -n $K8S_NAMESPACE \
+            -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"checksum/db-credentials\":\"$(printf %s "$DB_PASSWORD" | sha256sum | cut -d' ' -f1)\"}}}}}"
           # Aplica el manifiesto (crea o actualiza Deployment, Service, HPA)
           kubectl apply -f k8s/venta.yaml
           # Fija la imagen exacta de este commit y fuerza el rolling update
