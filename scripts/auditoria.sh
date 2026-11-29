@@ -69,6 +69,12 @@ reportar $? "Existe .github/dependabot.yml"
 grep -q 'jacoco-maven-plugin' pom.xml 2>/dev/null
 reportar $? "pom.xml declara JaCoCo"
 
+grep -q '<minimum>' pom.xml 2>/dev/null
+reportar $? "pom.xml fija un umbral minimo de cobertura"
+
+grep -q 'logging.structured.format' src/main/resources/application.properties 2>/dev/null
+reportar $? "La aplicacion emite logs estructurados"
+
 echo "Verificaciones: $verificaciones, fallas: $fallas"
 
 if [ "$fallas" -ne 0 ]; then
