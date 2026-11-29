@@ -657,9 +657,9 @@ Upgrade spring-boot-starter-actuator@3.5.16   to ...@4.0.10 to fix
 Upgrade spring-boot-starter-test@3.5.16       to ...@4.0.10 to fix
 ```
 
-La migracion se evaluo en serio, no se descarto por comodidad: se probo en una
-rama aparte y funciona, con las 24 pruebas pasando y sin tocar codigo de
-produccion. Pero arrastra dos riesgos que no conviene asumir sin mas tiempo de
+La migracion se evaluo en serio, no se descarto por comodidad: se probo en la
+rama `intento-sb4-msv_ventas`, publicada en este repositorio, y funciona: las
+24 pruebas pasan y no se toca codigo de produccion. Pero arrastra dos riesgos que no conviene asumir sin mas tiempo de
 verificacion:
 
 1. Spring Boot 4 cambia a Jackson 3, que activa `FAIL_ON_NULL_FOR_PRIMITIVES`
