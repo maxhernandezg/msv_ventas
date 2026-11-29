@@ -646,6 +646,46 @@ debajo de su ultimo parche publicado:
 
 Las 24 pruebas del repositorio siguen pasando despues de los cuatro cambios.
 
+**Estado final y por que el pipeline queda en rojo.** Las dos correcciones
+bajaron los hallazgos de 86 a 35 (10 criticos y 25 altos). Para los 35
+restantes Snyk no ofrece ninguna version corregida dentro de la rama 3.5.x: sus
+propuestas apuntan todas a Spring Boot 4.0.x o superior.
+
+```
+Upgrade spring-boot-starter-web@3.5.16        to ...@4.0.0  to fix
+Upgrade spring-boot-starter-actuator@3.5.16   to ...@4.0.10 to fix
+Upgrade spring-boot-starter-test@3.5.16       to ...@4.0.10 to fix
+```
+
+La migracion se evaluo en serio, no se descarto por comodidad: se probo en una
+rama aparte y funciona, con las 24 pruebas pasando y sin tocar codigo de
+produccion. Pero arrastra dos riesgos que no conviene asumir sin mas tiempo de
+verificacion:
+
+1. Spring Boot 4 cambia a Jackson 3, que activa `FAIL_ON_NULL_FOR_PRIMITIVES`
+   por defecto. En el microservicio despacho eso altera el contrato de la API:
+   todo cuerpo JSON que omita un campo primitivo deja de deserializar y pasa a
+   devolver 400 sin el envoltorio de error de la aplicacion.
+2. Obliga a subir `springdoc` de 2.8.x a 3.x, un salto de version mayor de una
+   libreria de terceros cuya interfaz no alcanzo a validarse.
+
+Se decidio no silenciar los hallazgos. Se evaluo escribir un archivo `.snyk`
+con exclusiones justificadas y fecha de expiracion, que es la practica habitual
+cuando no existe parche, y se descarto: dejaria el pipeline en verde a costa de
+ocultar 35 vulnerabilidades reales que el equipo no ha corregido.
+
+El pipeline queda en rojo a proposito. Ese rojo es el comportamiento correcto
+de la compuerta, no una falla del proyecto: ante vulnerabilidades criticas sin
+corregir, la construccion se detiene. Los jobs `docker-build` y
+`despliegue-simulado` quedan en `skipped` como consecuencia, y la evidencia que
+aportaban esta cubierta igualmente por el workflow de despliegue a EKS, que es
+independiente de esta compuerta, y por el tablero de Grafana.
+
+La migracion a Spring Boot 4 queda planificada como trabajo propio, resolviendo
+el cambio de contrato en el binding de la peticion en lugar de relajar la
+deserializacion de toda la aplicacion.
+
+
 En el mismo cambio se saco `target/` del indice de git. El `.gitignore` ya lo
 excluia, pero seis artefactos de compilacion (`.class` y copias de
 `application.properties`) habian quedado versionados antes de que ese archivo
