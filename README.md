@@ -458,12 +458,16 @@ distinto de cero aborta el job, asi que cada puerta detiene el pipeline:
 | Orden | Puerta | Que verifica | Si falla |
 |-------|--------|--------------|----------|
 | 1 | `bash scripts/auditoria.sh` | Auditoria propia del repositorio: que el `Dockerfile` declare un usuario no root, que no haya credenciales en claro en archivos versionados, que `ci.yml` conserve el quality gate bloqueante y el umbral de severidad de Snyk, que exista `.github/dependabot.yml` y que `pom.xml` declare JaCoCo | El script imprime cada verificacion como `OK` o `FALLA` con el detalle de las lineas detectadas, informa el total de verificaciones y fallas, y termina con codigo 1. Los pasos siguientes del job no se ejecutan |
-| 2 | Snyk — `snyk/actions/maven@v1.0.0` con `--severity-threshold=high` | Vulnerabilidades conocidas en las dependencias Maven del proyecto | La accion falla ante la primera vulnerabilidad de severidad alta o critica. Las de severidad media y baja quedan reportadas sin cortar el pipeline |
+| 2 | Snyk — `snyk test --severity-threshold=high` | Vulnerabilidades conocidas en las dependencias Maven del proyecto | El comando devuelve codigo distinto de cero ante la primera vulnerabilidad de severidad alta o critica y aborta el job. Las de severidad media y baja quedan reportadas sin cortar el pipeline |
 | 3 | SonarCloud — `./mvnw -B verify sonar:sonar -Dsonar.qualitygate.wait=true` | Analisis estatico del codigo y las condiciones del quality gate (bugs, vulnerabilidades, code smells y cobertura, que llega desde el reporte de JaCoCo) | `-Dsonar.qualitygate.wait=true` deja el paso esperando el veredicto de SonarCloud y lo marca en rojo si el gate no se cumple |
 
-El escaneo de dependencias se fija a un tag de release (`@v1.0.0`) en lugar de a
-una rama movil, de modo que una actualizacion de la accion no cambia el
-comportamiento del pipeline sin que el equipo la integre.
+El escaneo se ejecuta con el CLI de Snyk instalado en el runner
+(`npm install -g snyk` y despues `snyk test`) y no con la accion
+`snyk/actions/maven`. Esa accion corre dentro de su propio contenedor pero
+recibe el `JAVA_HOME` del runner, una ruta que dentro del contenedor no existe,
+asi que Maven aborta antes de resolver el arbol de dependencias. El CLI se
+ejecuta en el mismo entorno donde `setup-java` dejo el JDK y no tiene ese
+problema.
 
 **Consecuencia sobre el despliegue.** `docker-build` declara
 `needs: [build-test, analisis-seguridad]` y `despliegue-simulado` declara
@@ -479,6 +483,62 @@ cada actualizacion disponible, que pasa por el mismo pipeline antes de poder
 integrarse. Las actualizaciones de version mayor estan excluidas (`ignore` con
 `version-update:semver-major`) porque implican migraciones y se evaluan por
 separado.
+
+### Remediacion registrada
+
+La puerta de Snyk no es decorativa: detuvo el pipeline de este repositorio y
+obligo a cambiar dependencias antes de poder continuar.
+
+El proyecto venia con Spring Boot 3.4.4. Con el umbral en `high`, Snyk reporto
+86 vulnerabilidades abiertas en el arbol transitivo, 21 de ellas criticas:
+
+```
+Arbitrary Code Injection [CRITICAL] in org.springframework:spring-webmvc@6.2.5
+  introduced by com.citt:Springboot-API-REST@0.0.1-SNAPSHOT
+             > spring-boot-starter-web@3.4.4 > spring-webmvc@6.2.5
+
+Total security issues: 86
+Open: 86 [ 21 CRITICAL  65 HIGH  0 MEDIUM  0 LOW ]
+```
+
+El job quedo en rojo y, por el encadenamiento con `needs` descrito mas arriba,
+`docker-build` y `despliegue-simulado` quedaron en `skipped`: no se construyo
+imagen ni se desplego nada. Es exactamente el comportamiento buscado, con una
+falla real y no con un caso de prueba.
+
+La primera correccion fue subir el parent de Spring Boot a 3.5.16, que gestiona
+Spring Framework 6.2.19 (catorce parches por delante de la 6.2.5 reportada),
+Tomcat 10.1.55 y Jackson 2.21.4. Los hallazgos bajaron de 86 a 46 y la
+inyeccion de codigo arbitrario desaparecio.
+
+Se mantuvo deliberadamente la rama 3.x. Dependabot habia propuesto la 4.1.1,
+pero Spring Boot 4 reubica anotaciones de prueba como `@WebMvcTest` y la
+compilacion fallo con `symbol: class WebMvcTest`. Un salto de version mayor es
+una migracion con cambios de codigo, no una actualizacion de seguridad, y por
+eso `dependabot.yml` excluye `version-update:semver-major`. La 3.5.16 es el
+ultimo parche de la rama vigente y no exigio ningun cambio de codigo:
+`./mvnw verify` paso sin tocar las pruebas.
+
+La segunda correccion salio de leer el informe de las 46 restantes, que dejo a
+la vista un defecto que no era de seguridad sino de consistencia:
+`spring-boot-starter-data-jpa` tenia `<version>3.4.3</version>` escrito a mano,
+asi que el starter de JPA corria en una linea de Spring Boot distinta a la del
+resto del proyecto y quedaba fuera de la gestion del parent. Se quito esa
+version fija para que la herede. Junto con eso se subio `springdoc` de 2.7.0 a
+2.8.17 y se sobrescribieron por propiedad dos versiones que el parent fija por
+debajo de su ultimo parche publicado:
+
+```xml
+<postgresql.version>42.7.15</postgresql.version>
+<micrometer.version>1.16.9</micrometer.version>
+```
+
+Las 24 pruebas del repositorio siguen pasando despues de los cuatro cambios.
+
+En el mismo cambio se saco `target/` del indice de git. El `.gitignore` ya lo
+excluia, pero seis artefactos de compilacion (`.class` y copias de
+`application.properties`) habian quedado versionados antes de que ese archivo
+existiera, y `.gitignore` no destrackea lo que ya esta comiteado.
 
 ---
 

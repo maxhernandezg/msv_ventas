@@ -31,6 +31,8 @@
 		<sonar.host.url>https://sonarcloud.io</sonar.host.url>
 		<sonar.projectKey>maxhernandezg_msv_ventas</sonar.projectKey>
 		<java.version>17</java.version>
+		<postgresql.version>42.7.15</postgresql.version>
+		<micrometer.version>1.16.9</micrometer.version>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 	</properties>
 
@@ -64,7 +66,7 @@
 		<dependency>
 			<groupId>org.springdoc</groupId>
 			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-			<version>2.7.0</version>
+			<version>2.8.17</version>
 		</dependency>
 
 		<dependency>
@@ -77,7 +79,6 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>
-			<version>3.4.3</version>
 		</dependency>
 
 		<dependency>
