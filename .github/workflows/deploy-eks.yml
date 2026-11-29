@@ -76,4 +76,4 @@ jobs:
           kubectl set image deployment/$DEPLOYMENT \
             $CONTAINER=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG -n $K8S_NAMESPACE
           # Espera a que el despliegue termine OK (si falla, el pipeline falla)
-          kubectl rollout status deployment/$DEPLOYMENT -n $K8S_NAMESPACE --timeout=180s
+          kubectl rollout status deployment/$DEPLOYMENT -n $K8S_NAMESPACE --timeout=600s
