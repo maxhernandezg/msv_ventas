@@ -560,6 +560,51 @@ kubectl patch deployment postgres -n innovatech \
 
 ---
 
+## Evidencia de ejecucion
+
+Las capturas estan en `docs/evidencia/`. No ilustran una configuracion: son el
+estado observado del sistema en ejecucion.
+
+### Despliegue en el cluster
+
+![Pods en ejecucion en EKS](docs/evidencia/01-pods-ejecutando-eks.jpg)
+
+Los cinco pods del namespace `innovatech` en estado `Running`: las replicas de
+venta y despacho y la base de datos. Es el resultado del workflow
+`deploy-eks.yml`, no de un `kubectl apply` manual.
+
+![Nodos y grupo de nodos](docs/evidencia/03-nodos-y-grupo-eks.jpg)
+
+El grupo de nodos del cluster. Se amplio de dos nodos a tres cuando el
+planificador dejo de poder ubicar pods: una instancia `t3.medium` admite 17
+pods como maximo y los `topologySpreadConstraints` impedian amontonarlos en el
+nodo restante.
+
+![Registros del plano de control en CloudWatch](docs/evidencia/02-cloudwatch-logs-plano-control.jpg)
+
+Los flujos de registro del plano de control llegando a CloudWatch Logs bajo
+`/aws/eks/innovatech-eks/cluster`.
+
+### Metricas y logs
+
+![Tablero de Grafana](docs/evidencia/04-grafana-dashboard-microservicios.jpg)
+
+El tablero con carga real sobre ambos servicios: disponibilidad, peticiones por
+segundo, errores 5xx en cero, latencia p95 y el diente de sierra que deja el
+recolector de basura en la memoria de la JVM.
+
+![Logs en Grafana via Loki](docs/evidencia/06-grafana-logs-loki.jpg)
+
+Los logs de la aplicacion consultados desde el mismo tablero, con `nivel` y
+`servicio` como etiquetas. Se ven las trazas de negocio: altas en `INFO` e
+intentos sobre identificadores inexistentes en `WARN`.
+
+![Paneles de cAdvisor sin datos](docs/evidencia/05-grafana-paneles-cadvisor-sin-datos.jpg)
+
+Se incluye tambien la limitacion: sobre Docker Desktop los dos paneles de
+cAdvisor quedan vacios, por la razon que explica la seccion de observabilidad.
+Sobre un host Linux se llenan sin cambios.
+
 ## Cumplimiento y calidad
 
 El job `analisis-seguridad` ejecuta tres puertas en este orden. Los pasos de un
