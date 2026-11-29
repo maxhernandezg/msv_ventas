@@ -1,7 +1,10 @@
 {
   "uid": "microservicios-innovatech",
   "title": "Microservicios Innovatech",
-  "tags": ["venta", "despacho"],
+  "tags": [
+    "venta",
+    "despacho"
+  ],
   "timezone": "browser",
   "editable": true,
   "schemaVersion": 39,
@@ -62,7 +65,9 @@
         "orientation": "auto",
         "textMode": "auto",
         "reduceOptions": {
-          "calcs": ["lastNotNull"],
+          "calcs": [
+            "lastNotNull"
+          ],
           "fields": "",
           "values": false
         }
@@ -141,7 +146,8 @@
             "drawStyle": "line",
             "lineWidth": 1,
             "fillOpacity": 10
-          }
+          },
+          "noValue": "0"
         },
         "overrides": []
       },

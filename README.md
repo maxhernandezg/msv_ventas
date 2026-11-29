@@ -241,6 +241,30 @@ el tablero **Microservicios Innovatech**
 aprovisionamiento declara `allowUiUpdates: false`, por lo que el tablero que se
 ve es siempre el versionado en el repositorio.
 
+**Los dos paneles de cAdvisor no muestran datos si el stack se levanta sobre
+Docker Desktop en Windows.** El contenedor de cAdvisor arranca y expone unas
+1.700 series, pero todas quedan identificadas solo por `id="/docker/<hash>"`,
+sin la etiqueta `name`, que es la que usan las consultas de los paneles. La
+causa esta en su propio log:
+
+```
+Failed to process watch event: failed to identify the read-write layer ID
+for container "...": open /rootfs/var/lib/docker/image/overlayfs/layerdb/
+mounts/<hash>/mount-id: no such file or directory
+```
+
+Docker Desktop usa el controlador de almacenamiento `overlayfs`, que no mantiene
+el arbol `layerdb` del que cAdvisor lee los metadatos para resolver el nombre
+del contenedor. Los montajes declarados en `docker-compose.yml` son los
+estandar y correctos: sobre un host Linux con `overlay2`, que es lo que usan el
+runner de GitHub Actions y los nodos del cluster, los dos paneles se llenan sin
+cambios. No se adapto la consulta al `id` porque etiquetar los paneles con el
+hash del contenedor en lugar de su nombre los vuelve ilegibles.
+
+Las metricas de la JVM y de las peticiones HTTP no dependen de cAdvisor: salen
+de Micrometer dentro de cada servicio, por lo que el resto del tablero funciona
+igual en cualquier entorno.
+
 ### Metricas clave
 
 | Metrica | Origen | Para que sirve |
