@@ -45,6 +45,7 @@ else
   # lo que los filtros por ruta de mas abajo dejarian de aplicarse.
   credenciales=$(git ls-files -z \
     | xargs -0 grep -HnIiE "${nombres}[[:space:]]*=[[:space:]]*[^[:space:]]" -- 2>/dev/null \
+    | grep -vE '^scripts/auditoria\.sh:' \
     | grep -viE "$marcadores" \
     | grep -vE '\$\{\{[[:space:]]*secrets\.' \
     | grep -vE "$ejemplos_permitidos" || true)
