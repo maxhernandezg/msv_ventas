@@ -647,6 +647,37 @@ integrarse. Las actualizaciones de version mayor estan excluidas (`ignore` con
 `version-update:semver-major`) porque implican migraciones y se evaluan por
 separado.
 
+### Proteccion de la rama main
+
+Las compuertas del pipeline solo sirven si no se pueden esquivar. Sin
+proteccion de rama, un `git push` directo a `main` integra codigo sin que
+ningun check se haya ejecutado, y el CI pasa a ser informativo.
+
+La rama `main` de este repositorio esta protegida con:
+
+| Regla | Valor |
+|-------|-------|
+| Pull request obligatorio antes de integrar | Si |
+| Aprobaciones requeridas | 1 |
+| Las aprobaciones se descartan al subir cambios nuevos | Si |
+| Check obligatorio | `Compilar y ejecutar pruebas` |
+| La rama debe estar al dia con `main` antes de integrar | Si |
+| Conversaciones resueltas antes de integrar | Si |
+| Force push sobre `main` | Bloqueado |
+| Eliminacion de `main` | Bloqueado |
+
+**Por que el check obligatorio es solo el de compilacion y pruebas.** El job
+`analisis-seguridad` esta hoy en rojo por los 35 hallazgos de Snyk que no
+tienen correccion dentro de la rama 3.5.x, segun se explica mas arriba.
+Exigirlo como check bloqueante dejaria la rama congelada: ningun Pull Request
+podria integrarse hasta migrar a Spring Boot 4, incluidos los que corrigen
+documentacion. Se exige entonces el check que acredita que el codigo compila y
+que las pruebas pasan, y la compuerta de seguridad sigue ejecutandose y
+reportando en cada Pull Request sin bloquear el repositorio.
+
+Es una decision consciente y reversible: cuando los hallazgos se corrijan, el
+check de seguridad se agrega a la lista de obligatorios.
+
 ### Remediacion registrada
 
 La puerta de Snyk no es decorativa: detuvo el pipeline de este repositorio y
